@@ -1,7 +1,33 @@
-# GaiaBit Education V2.3 私訊通知版
-
-從已正常運作的 V2.2 升級：備份 GitHub，解壓本 ZIP，覆蓋 GitHub 根目錄的檔案（保留 api/school.js 路徑），等待自動部署或在 Vercel Redeploy。既有 SQL、帳號、成績、私訊與環境變數不用更改。不要再執行 supabase.sql。若是全新安裝才依序執行 supabase.sql、update.sql、parent-update.sql（後兩份為可重跑增量）。金鑰只放 Vercel。
-
-老師與家長共用通知中心：未讀私訊數字、登入與前景每 10 秒檢查、切回網頁時檢查、收到新訊息顯示提示、點通知直接開啟對話、開啟對話才標記收件方訊息已讀、對話中可按更新查看對方已讀狀態。通知中心和對話入口會顯示未讀數字，不會因為離開首頁就消失。保留家長新作業、完成作業確認通知。不是關閉瀏覽器仍能收到的系統推播。
-
-測試：以虛構教師、家長及學生，在不同瀏覽器登入，雙向傳訊息，等待 10 秒左右或手動進入通知中心，確認未讀數字；打開對話後確認通知消失，發送方更新對話後應顯示已讀。另測試不同班級及未綁定家長不得讀取其他對話。未在正式雲端或手機驗證；上線真實學生資料前需做資安及個資審查。
+begin;
+-- New records only; existing accounts, classes, assignments and submissions are retained.
+create table if not exists public.edu_parent_receipts (
+ parent_id uuid not null,
+ student_id uuid not null,
+ assignment_id uuid not null references public.edu_assignments(id),
+ assignment_seen_at timestamptz,
+ result_seen_at timestamptz,
+ confirmed_at timestamptz,
+ primary key(parent_id,student_id,assignment_id),
+ foreign key(parent_id,student_id) references public.edu_parent_links(parent_id,student_id) on delete cascade,
+ check(confirmed_at is null or result_seen_at is not null)
+);
+create table if not exists public.edu_parent_messages (
+ id uuid primary key default gen_random_uuid(),
+ class_id uuid not null references public.edu_classes(id),
+ student_id uuid not null,
+ parent_id uuid not null,
+ sender_id uuid not null references public.edu_users(id),
+ body text not null check(char_length(body) between 1 and 1000),
+ created_at timestamptz not null default now(),
+ read_at timestamptz,
+ foreign key(parent_id,student_id) references public.edu_parent_links(parent_id,student_id) on delete cascade,
+ foreign key(class_id,student_id) references public.edu_members(class_id,student_id)
+);
+create index if not exists edu_parent_receipts_assignment_idx on public.edu_parent_receipts(assignment_id,student_id);
+create index if not exists edu_parent_messages_thread_idx on public.edu_parent_messages(class_id,student_id,parent_id,created_at);
+alter table public.edu_parent_receipts enable row level security;
+alter table public.edu_parent_messages enable row level security;
+revoke all on public.edu_parent_receipts,public.edu_parent_messages from public,anon,authenticated;
+grant select,insert,update,delete on public.edu_parent_receipts,public.edu_parent_messages to service_role;
+notify pgrst, 'reload schema';
+commit;
